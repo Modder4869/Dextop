@@ -131,7 +131,20 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
          */
         val autoOnly: Boolean = false,
         /** Force freeform on an app-owned Auto display, including Samsung DeX. */
-        val forceFreeform: Boolean = false
+        val forceFreeform: Boolean = false,
+        /**
+         * Runs the desktop on a display that already exists instead of
+         * creating one. -1 keeps the normal behaviour. A non-negative id
+         * implies [headless]: nothing is drawn on the phone display.
+         */
+        val existingDisplayId: Int = -1,
+        /**
+         * Creates a surface-less public virtual display and never adds the
+         * phone overlay. Used by the ADB/automation hook and by
+         * [existingDisplayId]. The display can be captured from another
+         * device with `scrcpy --display-id`.
+         */
+        val headless: Boolean = false
     )
 
     /**
@@ -228,6 +241,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             autoOnly: Boolean = false,
             autoSurface: Surface? = null,
             forceFreeform: Boolean = false,
+            existingDisplayId: Int = -1,
+            headless: Boolean = false,
             completion: (Result<Map<String, Any>>) -> Unit
         ) {
             val running = instance
@@ -243,11 +258,17 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             val effectiveDecorations = if (dextopAuto) false else running?.let {
                 decorations || it.shouldUsePersistedSystemDecorations()
             } ?: decorations
+            val requestedHeadless = headless || existingDisplayId >= 0
             if (active && running != null && running.targetDisplayId >= 0 &&
                 secure == running.secureDisplay && effectiveDecorations == running.showSystemDecorations &&
-                autoOnly == running.autoOnlySession && forceFreeform == running.forceFreeformSession
+                autoOnly == running.autoOnlySession && forceFreeform == running.forceFreeformSession &&
+                existingDisplayId == running.existingDisplayId &&
+                requestedHeadless == running.headlessSession
             ) {
-                val requested = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
+                val requested = Config(
+                    width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform,
+                    existingDisplayId, requestedHeadless
+                )
                 Handler(Looper.getMainLooper()).post {
                     runCatching {
                         check(instance === running && !running.serviceDestroyed) { moe.n4tsu.dextop.localText("uiDextopServiceChangedBeforeTheDisplayCouldBeUpdated") }
@@ -278,7 +299,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             if (BuildConfig.DISTRIBUTION_CHANNEL == "github") {
                 pendingStartResult?.invoke(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiADextopStartIsAlreadyInProgress"))))
                 pendingStartResult = completion
-                pending = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
+                pending = Config(
+                    width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform,
+                    existingDisplayId, requestedHeadless
+                )
                 pendingAutoSurface = autoSurface?.takeIf { autoOnly }
                 services.add(component)
                 if (instance == null && enabled) {
@@ -330,10 +354,38 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             }
             pendingStartResult?.invoke(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiADextopStartIsAlreadyInProgress"))))
             pendingStartResult = completion
-            pending = Config(width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform)
+            pending = Config(
+                width, height, density, secure, effectiveDecorations, autoOnly, forceFreeform,
+                existingDisplayId, requestedHeadless
+            )
             pendingAutoSurface = autoSurface?.takeIf { autoOnly }
             connected.start(pending!!)
         }
+
+        /**
+         * Starts a desktop that is not drawn on the phone. Used by the ADB
+         * broadcast hook and by the app's "desktop display" picker.
+         */
+        fun startHeadless(
+            context: Context,
+            width: Int,
+            height: Int,
+            density: Int,
+            secure: Boolean,
+            decorations: Boolean,
+            existingDisplayId: Int = -1,
+            completion: (Result<Map<String, Any>>) -> Unit
+        ) = launch(
+            context = context,
+            width = width,
+            height = height,
+            density = density,
+            secure = secure,
+            decorations = decorations,
+            existingDisplayId = existingDisplayId,
+            headless = true,
+            completion = completion
+        )
 
         private fun completeStart(value: Result<Map<String, Any>>) {
             val callback = pendingStartResult ?: return
@@ -345,6 +397,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
         /** True only when the active accessibility session is owned by Car Companion. */
         fun isAutoOnlySessionActive(): Boolean = active && instance?.autoOnlySession == true
+
+        /** True when the desktop runs only on its own or an existing display. */
+        fun isHeadlessSessionActive(): Boolean = active && instance?.headlessSession == true
 
         /** Source display selected for the Android Auto parked-app mirror. */
         fun androidAutoSourceDisplayId(): Int = instance?.targetDisplayId
@@ -380,10 +435,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         fun isStopping(): Boolean = instance?.stopping == true
 
         /** True while a phone-side session is active or temporarily paused. */
-        fun ownsPhoneSession(): Boolean = (active && instance?.autoOnlySession != true) ||
+        fun ownsPhoneSession(): Boolean =
+            (active && instance?.autoOnlySession != true && instance?.headlessSession != true) ||
                 instance?.pausedForAndroid == true ||
-                (instance?.stopping == true && instance?.autoOnlySession != true) ||
-                pending?.autoOnly == false
+                (instance?.stopping == true &&
+                    instance?.autoOnlySession != true && instance?.headlessSession != true) ||
+                (pending?.autoOnly == false && pending?.headless != true)
 
         /**
          * Re-submit the phone navigation restore when the Dextop home activity
@@ -752,6 +809,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         fun stopActive() {
             instance?.stop()
         }
+
+        /** True while a session is starting, running or still tearing down. */
+        fun isSessionBusy(): Boolean = isActive() || isStopping()
 
         /** Called by the physical cover-display button activity. */
         fun coverBackButtonsActivityCreated() {
@@ -1294,6 +1354,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private var showSystemDecorations = false
     private var autoOnlySession = false
     private var forceFreeformSession = false
+    /** Non-negative when the desktop was attached to a display Dextop did not create. */
+    private var existingDisplayId = -1
+    /** No phone overlay: the desktop renders only into its own (or an existing) display. */
+    private var headlessSession = false
+    /** False when [existingDisplayId] points at a display this session must not remove. */
+    private var displayOwnedBySession = true
     private val windowDiagnosticExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Dextop-window-diagnostics").apply { isDaemon = true }
     }
@@ -1982,7 +2048,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
      * same as starting the session half-open.
      */
     private fun scheduleLaptopModeReevaluation(reason: String) {
-        if (!active || suspendedForLockScreen || autoOnlySession) return
+        if (!active || suspendedForLockScreen || autoOnlySession || headlessSession) return
         val generation = ++laptopPostureReevaluationGeneration
         android.os.Handler(mainLooper).postDelayed({
             if (generation != laptopPostureReevaluationGeneration ||
@@ -2021,7 +2087,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             // Android Auto keeps running with the phone asleep. The lock-screen suspend is for the
             // phone's own desktop: on an Auto-only session it removed the car display and, after
             // unlock, recreated the session as a phone desktop that opened on the phone.
-            if (autoOnlySession) return
+            // A headless desktop has no phone overlay either, so it must survive the lock screen.
+            if (autoOnlySession || headlessSession) return
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> if (externalOutput?.mode == "external") {
                     OperationLog.i(this@MirrorService, "ExternalOutput", "phone screen off; the external desktop stays")
@@ -2979,6 +3046,10 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         secureDisplay = effectiveConfig.secure
         showSystemDecorations = effectiveConfig.decorations
         autoOnlySession = effectiveConfig.autoOnly
+        headlessSession = effectiveConfig.headless || effectiveConfig.existingDisplayId >= 0
+        existingDisplayId = effectiveConfig.existingDisplayId
+        // A display Dextop did not create must survive the session.
+        displayOwnedBySession = existingDisplayId < 0
         AutoSplitPlacement.clear()
         // A phone controller belongs to its Auto session, never to a later
         // standalone session (its Activity may deliver onDestroy late).
@@ -3011,20 +3082,35 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         // frame is permanently letterboxed until another configuration event.
         val portrait = targetHeight > targetWidth
         requestedPortrait = portrait
-        if (!autoOnlySession) {
-            applyHostDisplayOrientation(portrait)
-            forcePhoneRotation(portrait)
-        } else {
-            OperationLog.i(
+        when {
+            autoOnlySession -> OperationLog.i(
                 this,
                 "AndroidAuto",
                 "starting headless Auto display ${targetWidth}x${targetHeight}/$density; phone orientation unchanged"
             )
+            headlessSession -> OperationLog.i(
+                this,
+                "Headless",
+                "starting headless desktop display=${existingDisplayId.takeIf { it >= 0 } ?: "new"} " +
+                    "${targetWidth}x$targetHeight/$density; phone orientation unchanged"
+            )
+            else -> {
+                applyHostDisplayOrientation(portrait)
+                forcePhoneRotation(portrait)
+            }
         }
         cursorX = targetWidth / 2f
         cursorY = targetHeight / 2f
         OperationLog.i(this, "DisplayGeometry", displayGeometrySnapshot("session_configured"))
         removeWindow()
+        if (headlessSession) {
+            // No phone SurfaceView: the desktop renders only into its own (or
+            // the selected existing) display and is captured elsewhere.
+            pending = null
+            active = true
+            createHeadlessSessionDisplay()
+            return
+        }
         if (autoOnlySession) {
             autoDestinationSurface = requestedAutoDestinationSurface?.takeIf { it.isValid }
             // There is deliberately no SurfaceView on the phone in this mode.
@@ -4082,8 +4168,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         enabled: Boolean,
         requestedStyle: KeyboardDeckStyle = KeyboardDeckStyle.LAPTOP,
     ) {
-        // Laptop decks belong to the phone screen, which an Auto-only session does not use.
-        if (enabled && autoOnlySession) return
+        // Laptop decks belong to the phone screen, which an Auto-only or
+        // headless session does not use.
+        if (enabled && (autoOnlySession || headlessSession)) return
         if (enabled && !demoMode &&
             (requestedStyle == KeyboardDeckStyle.GAMEPAD || requestedStyle == KeyboardDeckStyle.GAMEBOY) &&
             !isExperimentalGamepadEnabled()
@@ -12177,6 +12264,130 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     }
 
     /**
+     * Starts a desktop that is not drawn on the phone at all. Two variants:
+     * a new surface-less public virtual display, or an already-connected
+     * display selected from the app or from an ADB broadcast.
+     */
+    private fun createHeadlessSessionDisplay() {
+        if (targetDisplayId >= 0 || displayCreationInProgress) return
+        displayCreationInProgress = true
+        CapabilityProbe(this, privilegedAccess).run().forEach { (name, probe) ->
+            OperationLog.i(this, "CapabilityProbe", "$name supported=${probe.supported} detail=${probe.detail}")
+        }
+        runCatching {
+            desktopModeConfigurator.applyForCurrentDevice()
+            clearOverlayDisplayRequestTwice("before_headless_desktop_display_create")
+            if (existingDisplayId >= 0) {
+                attachExistingDisplay(existingDisplayId)
+            } else {
+                createSurfaceLessDisplay()
+            }
+        }.onFailure { error ->
+            displayCreationInProgress = false
+            OperationLog.e(this, "Headless", "headless display creation failed", error)
+            Log.e(logTag, "headless display creation failed: ${error.message}", error)
+            completeStart(Result.failure(error))
+            stop()
+        }
+    }
+
+    /**
+     * Creates a public VirtualDisplay without a destination Surface. Nothing
+     * is rendered on the phone; the display can be captured elsewhere with
+     * `scrcpy --display-id=<id>` (or any SurfaceControl-based mirror).
+     */
+    private fun createSurfaceLessDisplay() {
+        val platform = VirtualDisplayPlatform.inspect()
+        val service = privilegedAccess.service("display", VirtualDisplayPlatform.MANAGER_INTERFACE)
+        autoOwnedDisplay?.attachment?.release()
+        autoOwnedDisplay = null
+        val owned = platform.openOwned(
+            this,
+            service,
+            null,
+            targetWidth,
+            targetHeight,
+            density,
+            decorations = false,
+            configureBeforePublish = { displayId ->
+                if (forceFreeformSession) {
+                    desktopModeConfigurator.configureDisplay(displayId, forceFreeform = true)
+                }
+            },
+            publicDisplay = true,
+            name = "Dextop Headless",
+        )
+        autoOwnedDisplay = owned
+        targetDisplayId = owned.displayId
+        mirrorDisplayId = owned.displayId
+        showSystemDecorations = false
+        clearInheritedDisplayOverrides(targetDisplayId)
+        configureDisplay()
+        if (!launchSelectedDesktopHome("headless_display_created") && !launchHome()) {
+            error(moe.n4tsu.dextop.localText("uiTheDesktopHOMEActivityCouldNotBeLaunched"))
+        }
+        finishHeadlessSession("new")
+    }
+
+    /** Attaches the desktop to a display Dextop did not create (external or existing virtual). */
+    private fun attachExistingDisplay(displayId: Int) {
+        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId)
+            ?: error(
+                moe.n4tsu.dextop.InlineStrings.format(
+                    moe.n4tsu.dextop.localText("uiTheDirectDextopDisplay0IsUnavailable"),
+                    displayId,
+                )
+            )
+        targetDisplayId = displayId
+        mirrorDisplayId = displayId
+        val metrics = android.util.DisplayMetrics()
+        @Suppress("DEPRECATION")
+        display.getRealMetrics(metrics)
+        if (metrics.widthPixels > 0 && metrics.heightPixels > 0) {
+            targetWidth = metrics.widthPixels
+            targetHeight = metrics.heightPixels
+        }
+        if (metrics.densityDpi > 0) density = metrics.densityDpi
+        // Never rotate or resize a display Dextop does not own.
+        runCatching { desktopModeConfigurator.configureDisplay(displayId, forceFreeformSession) }
+            .onFailure { Log.w(logTag, "existing display windowing setup failed display=$displayId", it) }
+        routeImeToPhone(displayId, 1)
+        if (!launchSelectedDesktopHome("existing_display_selected") && !launchHome()) {
+            error(moe.n4tsu.dextop.localText("uiTheDesktopHOMEActivityCouldNotBeLaunched"))
+        }
+        finishHeadlessSession("existing")
+    }
+
+    private fun finishHeadlessSession(kind: String) {
+        displayCreationInProgress = false
+        sessionJournal.running(targetDisplayId)
+        runCatching {
+            DisplayEnvironmentSettings(this).activateTopologyForOverlays(setOf(targetDisplayId))
+        }.onFailure { OperationLog.w(this, "DisplayTopology", "headless topology activation skipped", it) }
+        runCatching {
+            synchronizeDesktopWallpaperDimensions(targetWidth, targetHeight, "headless display ready")
+        }.onFailure { OperationLog.w(this, "DesktopWallpaper", "headless wallpaper sync skipped", it) }
+        completeStart(
+            Result.success(
+                mapOf(
+                    "displayId" to targetDisplayId,
+                    "width" to targetWidth,
+                    "height" to targetHeight,
+                    "density" to density,
+                    "decorations" to showSystemDecorations,
+                    "headless" to true
+                )
+            )
+        )
+        OperationLog.i(
+            this,
+            "Headless",
+            "desktop ready kind=$kind display=$targetDisplayId ${targetWidth}x$targetHeight/$density"
+        )
+        Log.i("DextopHeadless", "desktop ready kind=$kind display=$targetDisplayId ${targetWidth}x$targetHeight/$density")
+    }
+
+    /**
      * Creates the Dextop overlay without adding a host window to the phone.
      * Android Auto owns the destination Surface in this mode and attaches a
      * separate recording VirtualDisplay to the overlay once the display id is
@@ -12683,15 +12894,24 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             type.getMethod("setShouldShowSystemDecors", Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType)
                 .invoke(service, targetDisplayId, showSystemDecorations)
         }
-        runCatching {
-            type.getMethod("setDisplayImePolicy", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
-                // A headless Android Auto display has nowhere useful to draw
-                // its local IME. Route it to the phone so Gboard (or the
-                // selected phone IME) appears there while the focused editor
-                // remains on the Dextop display.
-                .invoke(service, targetDisplayId, if (autoOnlySession) 1 else 0)
-        }
+        // A headless Android Auto display has nowhere useful to draw its local
+        // IME. Route it to the phone so Gboard (or the selected phone IME)
+        // appears there while the focused editor remains on the Dextop display.
+        routeImeToPhone(targetDisplayId, if (autoOnlySession || headlessSession) 1 else 0)
         Log.i(logTag, "Dextop display configured display=$targetDisplayId rotation=$rotation")
+    }
+
+    /** Sets where the IME of [displayId] is drawn; 1 keeps it on the phone. */
+    private fun routeImeToPhone(displayId: Int, policy: Int) {
+        runCatching {
+            Class.forName("android.view.IWindowManager").getMethod(
+                "setDisplayImePolicy",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
+            ).invoke(systemService("window", "android.view.IWindowManager"), displayId, policy)
+        }.onFailure {
+            OperationLog.w(this, "ImePolicy", "IME policy update failed display=$displayId", it)
+        }
     }
 
     private fun setDesktopSystemDecorationsVisible(displayId: Int, visible: Boolean) {
@@ -13221,6 +13441,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     /** Changes the logical size without destroying the virtual display or its tasks. */
     private fun resizeActiveDisplay(next: Config, reason: String) {
         if (targetDisplayId < 0) return
+        // An existing display is not ours: never force a size or density on it.
+        if (existingDisplayId >= 0) return
         cancelDesktopTouchStream()
         val oldWidth = targetWidth.coerceAtLeast(1)
         val oldHeight = targetHeight.coerceAtLeast(1)
@@ -13818,7 +14040,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
         val cleanupGeneration = ++stopCleanupGeneration
         val wasActive = active
-        val displayBeingRemoved = targetDisplayId
+        // An existing display is not ours: never wait for (or report) its removal.
+        val displayBeingRemoved = if (displayOwnedBySession) targetDisplayId else -1
         if (wasActive) {
             OperationLog.i(this, "DisplayGeometry", displayGeometrySnapshot("session_stopping"))
         }
@@ -13911,7 +14134,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         if (generation != stopCleanupGeneration) return
         // Keep navigation and rotation locked until the host/display teardown
         // is complete.  Restoring them earlier is the race observed on One UI.
-        if (!autoOnlySession) {
+        if (!autoOnlySession && !headlessSession) {
             setPhoneNavigationDisabled(false)
             releasePhoneRotation(clearSnapshot = true)
         }
@@ -13927,8 +14150,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                 DisplayEnvironmentSettings(this).restoreTopology()
             }
         }.onFailure { Log.e(logTag, "topology restoration failed", it) }
-        if (!autoOnlySession) MainActivity.restoreOrientation()
-        if (!autoOnlySession) {
+        if (!autoOnlySession && !headlessSession) MainActivity.restoreOrientation()
+        if (!autoOnlySession && !headlessSession) {
             // Restore this independently of the shared Auto/cover transaction:
             // ending the phone-side laptop/BlackBerry session must restore the
             // phone launcher's wallpaper even if another virtual display stays.
@@ -13966,6 +14189,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         stopping = false
         finishCarPan()
         autoOnlySession = false
+        headlessSession = false
+        existingDisplayId = -1
+        displayOwnedBySession = true
         AutoSplitPlacement.clear()
         completeStart(Result.failure(IllegalStateException(moe.n4tsu.dextop.localText("uiDextopWasStoppedBeforeStartupCompleted"))))
         Log.i(logTag, "stopped; cleanup ready for a new session")

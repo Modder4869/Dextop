@@ -336,6 +336,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   var orientationMode = _HomeOrientationMode.landscape;
   var secure = false;
   String mirrorBackend = 'virtual_display';
+  /// -1 creates a new virtual display; a display id runs the desktop there
+  /// headlessly (nothing drawn on the phone).
+  int desktopDisplayId = -1;
   String castMode = 'simple';
   String windowManager = 'dextop_book';
   bool experimentalWindowManagerEnabled = false;
@@ -441,6 +444,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         };
         mirrorBackend =
             preferences.getString('mirror_backend') ?? 'virtual_display';
+        desktopDisplayId = preferences.getInt('desktop_display_id') ?? -1;
         castMode = preferences.getString('cast_mode') ?? 'simple';
         experimentalWindowManagerEnabled =
             preferences.getBool('experimental_dextop_window_manager') ?? false;
@@ -488,6 +492,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     mutate(() => mirrorBackend = value);
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString('mirror_backend', value);
+  }
+
+  Future<void> setDesktopDisplayId(int value) async {
+    mutate(() => desktopDisplayId = value);
+    final preferences = await SharedPreferences.getInstance();
+    await preferences.setInt('desktop_display_id', value);
   }
 
   /// Retired Plasma choices use Book. Preserve an explicitly selected Android desktop.
@@ -1376,6 +1386,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           decorations: effectiveDecorations,
           workspaceMagnificationPercent: workspaceMagnificationPercent,
           magnifyWindowsWithDisplay: magnifyWindowsWithDisplay,
+          desktopDisplayId: desktopDisplayId,
         );
         await Future<void>.delayed(const Duration(milliseconds: 350));
         await refresh();
@@ -1432,6 +1443,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         decorations: effectiveDecorations,
         workspaceMagnificationPercent: workspaceMagnificationPercent,
         magnifyWindowsWithDisplay: magnifyWindowsWithDisplay,
+        desktopDisplayId: desktopDisplayId,
       );
       await Future<void>.delayed(Duration(milliseconds: 450));
       await refresh();

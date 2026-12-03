@@ -1110,6 +1110,10 @@ open class MainActivity : FlutterActivity() {
         val height = (arguments?.get("height") as? Number)?.toInt() ?: 1080
         val density = (arguments?.get("density") as? Number)?.toInt() ?: 240
         val secure = arguments?.get("secure") == true
+        // -1 creates a fresh virtual display; a non-negative id attaches the
+        // desktop to an existing display (headless, nothing drawn on the phone).
+        val displayId = (arguments?.get("displayId") as? Number)?.toInt() ?: -1
+        val headless = arguments?.get("headless") == true || displayId >= 0
         val desktopEnvironment = DesktopEnvironmentRegistry.current()
         val decorations = (arguments?.get("decorations") as? Boolean)
             ?: (desktopEnvironment.displayChromeMode == DisplayChromeMode.VISIBLE)
@@ -1137,16 +1141,24 @@ open class MainActivity : FlutterActivity() {
             result.error("start_busy", moe.n4tsu.dextop.localText("uiADextopStartIsAlreadyInProgress"), null)
             return
         }
-        Log.i(logTag, "startDisplay ${width}x$height/$density decorations=$decorations secure=$secure")
+        Log.i(logTag, "startDisplay ${width}x$height/$density decorations=$decorations secure=$secure display=$displayId headless=$headless")
+        // A headless session never owns the phone display, so the activity keeps
+        // whatever orientation it already had. The snapshot is still recorded so
+        // restoreOrientation() stays a no-op instead of applying a stale value.
         rememberOrientation()
-        requestedOrientation = if (height > width) {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        if (!headless) {
+            requestedOrientation = if (height > width) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            }
         }
         pendingStartResult = result
         permissionHandler.postDelayed(startTimeout, 12_000)
-        MirrorService.launch(this, width, height, density, secure, decorations) { outcome ->
+        MirrorService.launch(
+            this, width, height, density, secure, decorations,
+            existingDisplayId = displayId, headless = headless,
+        ) { outcome ->
             runOnUiThread {
                 val pendingResult = pendingStartResult ?: return@runOnUiThread
                 pendingStartResult = null
@@ -1225,6 +1237,7 @@ open class MainActivity : FlutterActivity() {
         val pausedSession = recovery["recoverable"] == true && recovery["phase"] == "paused"
         val autoSessionActive = AndroidAutoMirrorActivity.isAutoSessionActive() ||
             MirrorService.isAutoOnlySessionActive() ||
+            MirrorService.isHeadlessSessionActive() ||
             CardexRelayService.isRelaySessionActive()
         val phoneSessionOwned = MirrorService.ownsPhoneSession()
         return mapOf(

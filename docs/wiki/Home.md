@@ -18,6 +18,7 @@ Current versions: **Dextop 2.0.0**, **Dextop・Parking 2.1.0**, and **Dextop・D
 - [Linux](Linux)
 - [Android Auto and Dextop Car Companion](Android-Auto)
 - [Features and settings](Features-and-Settings)
+- [Headless desktop](Headless-Desktop)
 - [Input and gestures](Input-and-Gestures)
 - [Diagnostics and recovery](Diagnostics-and-Recovery)
 - [Device reports](Device-Reports)

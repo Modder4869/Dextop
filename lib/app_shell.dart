@@ -407,6 +407,10 @@ class NativeBridge {
     required bool decorations,
     int workspaceMagnificationPercent = 100,
     bool magnifyWindowsWithDisplay = false,
+    // -1 creates a new virtual display. A non-negative id runs the desktop on
+    // an existing display with no phone overlay (headless).
+    int desktopDisplayId = -1,
+    bool headless = false,
   }) async {
     var effectiveProfile = profile;
     if (profile.isDevice) {
@@ -461,6 +465,8 @@ class NativeBridge {
       'density': workspaceDisplay.$3,
       'secure': secure,
       'decorations': decorations,
+      'displayId': desktopDisplayId,
+      'headless': headless || desktopDisplayId >= 0,
     });
   }
 

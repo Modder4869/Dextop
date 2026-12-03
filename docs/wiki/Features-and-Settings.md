@@ -20,6 +20,7 @@
 ### Display
 
 - **Secure display:** marks the virtual display as secure and allows protected content. When enabled, Android may block screenshots or screen recording of that display.
+- **Dextop Display:** runs the next session on the phone, or headlessly on an already-connected display. See [Headless desktop](Headless-Desktop).
 - **Display arrangement:** positions Dextop and external displays, saves the arrangement, and enables cross-display pointer routing.
 - **Mirroring method:** selects Automatic, VirtualDisplay, WindowManager, or SurfaceControl according to device compatibility.
 - **Automatic taskbar hiding:** hides the desktop taskbar when supported by the active desktop environment.

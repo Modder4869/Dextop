@@ -1,0 +1,64 @@
+name: Headless APK
+
+# Builds the GitHub-flavour debug APK on a standard GitHub-hosted runner, so a
+# fork can produce an APK with the headless desktop hook without the
+# maintainers' self-hosted Android runner.
+#
+# Run it from Actions → Headless APK → Run workflow, then download the
+# "dextop-headless-debug" artifact. Only the "github" flavour acts on the
+# START_HEADLESS / STOP_HEADLESS broadcasts.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: headless-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build headless debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Java
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: 3.47.7
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Check UI localization
+        run: python3 tool/check_localization.py
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Build Debug APK
+        run: flutter build apk --flavor github --debug --dart-define=DISTRIBUTION_CHANNEL=github
+
+      - name: Upload APK
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dextop-headless-debug
+          path: build/app/outputs/flutter-apk/app-github-debug.apk
+          if-no-files-found: error
+          retention-days: 14

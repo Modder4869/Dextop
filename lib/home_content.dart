@@ -401,6 +401,7 @@ extension _HomeContent on _HomeScreenState {
                       workspaceMagnificationPercent:
                           workspaceMagnificationPercent,
                       magnifyWindowsWithDisplay: magnifyWindowsWithDisplay,
+                      desktopDisplayId: desktopDisplayId,
                     );
                     await Future<void>.delayed(
                       const Duration(milliseconds: 350),

@@ -455,13 +455,18 @@ internal class VirtualDisplayPlatform private constructor(
 
     /**
      * Creates a real, app-owned desktop display whose buffer is written
-     * directly to the CARDEX surface. Unlike OverlayDisplayAdapter this does
-     * not create a draggable "Overlay #" window on the phone display.
+     * directly to [surface]. Unlike OverlayDisplayAdapter this does not
+     * create a draggable "Overlay #" window on the phone display.
+     *
+     * A null [surface] creates a public, surface-less display. That is the
+     * headless/automation mode: the desktop renders into its own display and
+     * can be mirrored from another device (for example `scrcpy --display-id`)
+     * without showing anything on the phone.
      */
     fun openOwned(
         context: Context,
         service: Any,
-        surface: Surface,
+        surface: Surface?,
         width: Int,
         height: Int,
         density: Int,
@@ -471,7 +476,9 @@ internal class VirtualDisplayPlatform private constructor(
         publicDisplay: Boolean = false,
         name: String = "Dextop Auto",
     ): OwnedVirtualDisplay {
-        check(surface.isValid) { moe.n4tsu.dextop.localText("uiTheDextopCarCompanionDestinationSurfaceIsUnavailable") }
+        if (surface != null) {
+            check(surface.isValid) { moe.n4tsu.dextop.localText("uiTheDextopCarCompanionDestinationSurfaceIsUnavailable") }
+        }
         val constructor = builderType.constructors.single { candidate ->
             candidate.parameterTypes.contentEquals(
                 arrayOf(String::class.java, Int::class.javaPrimitiveType,
@@ -479,7 +486,9 @@ internal class VirtualDisplayPlatform private constructor(
             )
         }
         val builder = constructor.newInstance(name, width, height, density)
-        builderType.getMethod("setSurface", Surface::class.java).invoke(builder, surface)
+        if (surface != null) {
+            builderType.getMethod("setSurface", Surface::class.java).invoke(builder, surface)
+        }
         // Electron-style direct display. Prefer the fully capable public,
         // trusted and decorated configuration, then progressively remove
         // optional capabilities for vendor firmware that rejects a flag.

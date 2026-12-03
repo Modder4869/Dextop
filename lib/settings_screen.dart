@@ -584,6 +584,18 @@ extension _SettingsContent on _HomeScreenState {
           ),
           M3EListItem(
             enabled: !active,
+            leading: const Icon(M3EIcons.monitor_rounded),
+            headline: localText(context, 'uiDextopDisplay'),
+            supportingText: desktopDisplayId < 0
+                ? localText(context, 'uiThePhoneWorksAsUsual')
+                : inlineFormat(localText(context, 'uiDisplay0'), [desktopDisplayId]),
+            trailing: const Icon(M3EIcons.chevron_right_rounded),
+            onTap: active
+                ? null
+                : () => _selectDesktopDisplay(context, updateRoute),
+          ),
+          M3EListItem(
+            enabled: !active,
             leading: const Icon(M3EIcons.account_tree_outlined),
             headline: l.mirrorBackend,
             supportingText: _mirrorBackendLabel(l, mirrorBackend),
@@ -767,6 +779,73 @@ extension _SettingsContent on _HomeScreenState {
         'virtual_display' => l.mirrorBackendVirtualDisplay,
         _ => l.mirrorBackendAuto,
       };
+
+  /// Lets the user run the desktop on an already-connected display instead of
+  /// the phone. A selected display makes the session headless: nothing is drawn
+  /// on the phone, and the desktop appears on that display.
+  Future<void> _selectDesktopDisplay(
+    BuildContext routeContext,
+    StateSetter updateRoute,
+  ) async {
+    Map<String, dynamic> state = const {};
+    try {
+      state = await bridge.displayModeDisplays();
+    } catch (_) {}
+    if (!routeContext.mounted) return;
+    final displays = (state['displays'] as List? ?? const [])
+        .whereType<Map>()
+        .map((raw) => Map<String, dynamic>.from(raw))
+        .toList();
+    final selected = await M3EDialog.show<int>(
+      routeContext,
+      dialog: Builder(
+        builder: (dialogContext) {
+          final colors = Theme.of(dialogContext).colorScheme;
+          final choices = <Widget>[
+            DextopChoice<int>(
+              value: -1,
+              groupValue: desktopDisplayId,
+              allowReselect: true,
+              title: localText(dialogContext, 'uiPhone'),
+              subtitle: localText(dialogContext, 'uiThePhoneWorksAsUsual'),
+              onChanged: (choice) => Navigator.pop(dialogContext, choice),
+            ),
+          ];
+          for (final display in displays) {
+            final id = (display['id'] as num).toInt();
+            final rawName = (display['name'] as String?)?.trim() ?? '';
+            final name = rawName.isNotEmpty
+                ? rawName
+                : inlineFormat(localText(dialogContext, 'uiDisplay0'), [id]);
+            final size =
+                '${display['widthPx']} × ${display['heightPx']} · '
+                '${display['densityDpi']} dpi';
+            choices.add(
+              DextopChoice<int>(
+                value: id,
+                groupValue: desktopDisplayId,
+                allowReselect: true,
+                title: name,
+                subtitle: size,
+                onChanged: (choice) => Navigator.pop(dialogContext, choice),
+              ),
+            );
+          }
+          return M3EDialog(
+            icon: const Icon(M3EIcons.monitor_rounded),
+            title: localText(dialogContext, 'uiDextopDisplay'),
+            content: DextopGroup(
+              color: colors.surfaceContainer,
+              children: choices,
+            ),
+          );
+        },
+      ),
+    );
+    if (selected == null || selected == desktopDisplayId) return;
+    updateRoute(() => desktopDisplayId = selected);
+    await setDesktopDisplayId(selected);
+  }
 
   Future<void> _selectMirrorBackend(
     BuildContext routeContext,
