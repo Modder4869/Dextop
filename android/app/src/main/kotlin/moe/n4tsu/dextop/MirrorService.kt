@@ -1358,6 +1358,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private var existingDisplayId = -1
     /** No phone overlay: the desktop renders only into its own (or an existing) display. */
     private var headlessSession = false
+    /** Follows live size/density changes of the headless display. */
+    private var headlessGeometryGeneration = 0
+    private var headlessGeometryRefreshPending = false
     /** False when [existingDisplayId] points at a display this session must not remove. */
     private var displayOwnedBySession = true
     private val windowDiagnosticExecutor = Executors.newSingleThreadExecutor { task ->
@@ -1887,6 +1890,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             if (active && displayId == Display.DEFAULT_DISPLAY) {
                 scheduleHostDisplayReconfiguration("default display added")
             }
+            if (active && headlessSession && displayId == targetDisplayId) {
+                scheduleHeadlessDisplayGeometryRefresh(displayId, "display_added")
+            }
         }
 
         override fun onDisplayRemoved(displayId: Int) {
@@ -1909,6 +1915,18 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             if (active && displayId == Display.DEFAULT_DISPLAY) {
                 scheduleHostDisplayReconfiguration("default display removed")
             }
+            if (active && headlessSession && displayId == targetDisplayId && !stopping) {
+                OperationLog.i(
+                    this,
+                    "Headless",
+                    "target display removed; stopping session display=$displayId"
+                )
+                Handler(Looper.getMainLooper()).post {
+                    if (active && headlessSession && targetDisplayId == displayId && !stopping) {
+                        stop()
+                    }
+                }
+            }
         }
 
         override fun onDisplayChanged(displayId: Int) {
@@ -1925,6 +1943,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             scheduleInternal120HzReapply(requireExternalDisplay = true)
             scheduleLaptopModeReevaluation("display_changed")
             if (displayId == targetDisplayId) laptopKeyboard.refresh("display_changed")
+            if (active && headlessSession && displayId == targetDisplayId && targetDisplayId >= 0) {
+                scheduleHeadlessDisplayGeometryRefresh(displayId, "display_changed")
+            }
             if (active && displayId == Display.DEFAULT_DISPLAY) {
                 scheduleRawTouchscreenTopologyRefresh("default_display_changed")
                 leaveLaptopModeOnCoverDisplay()
@@ -3033,6 +3054,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             .onFailure { Log.e(logTag, "120 Hz override failed", it) }
         mirrorRefreshGeneration += 1
         hostReconfigurationGeneration += 1
+        headlessGeometryGeneration += 1
+        headlessGeometryRefreshPending = false
         mirrorHostWidth = 0
         mirrorHostHeight = 0
         targetDisplayId = -1
@@ -3265,6 +3288,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
                     applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
+                    transparentDesktop = headlessSession && existingDisplayId >= 0,
                 )
             }).also {
                     plasmaShell = it
@@ -13598,6 +13622,86 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
     }
 
+    /**
+     * Coalesces the burst of display callbacks scrcpy or the framework emits
+     * while a flexible display is resized. The latest metrics are read when
+     * the callback runs, so an update is never lost.
+     */
+    private fun scheduleHeadlessDisplayGeometryRefresh(displayId: Int, reason: String) {
+        if (!active || !headlessSession || stopping || targetDisplayId != displayId || displayId < 0) return
+        if (headlessGeometryRefreshPending) return
+        headlessGeometryRefreshPending = true
+        val generation = headlessGeometryGeneration
+        Handler(Looper.getMainLooper()).postDelayed({
+            headlessGeometryRefreshPending = false
+            if (!active || !headlessSession || stopping || targetDisplayId != displayId ||
+                generation != headlessGeometryGeneration
+            ) return@postDelayed
+            refreshHeadlessDisplayGeometry(displayId, reason)
+        }, 50L)
+    }
+
+    /**
+     * A headless desktop follows the size/density of its target display
+     * instead of staying at the metrics measured when it was attached. This
+     * is what makes scrcpy's resizable/flex display update live. The display
+     * itself is never resized or rotated by Dextop here.
+     */
+    private fun refreshHeadlessDisplayGeometry(displayId: Int, reason: String) {
+        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        display.getRealMetrics(metrics)
+        val nextWidth = metrics.widthPixels
+        val nextHeight = metrics.heightPixels
+        if (nextWidth <= 0 || nextHeight <= 0) return
+        val nextDensity = metrics.densityDpi.takeIf { it > 0 } ?: density
+        if (nextWidth == targetWidth && nextHeight == targetHeight && nextDensity == density) return
+        val oldWidth = targetWidth.coerceAtLeast(1)
+        val oldHeight = targetHeight.coerceAtLeast(1)
+        val normalizedCursorX = cursorX / oldWidth
+        val normalizedCursorY = cursorY / oldHeight
+        val sizeChanged = nextWidth != targetWidth || nextHeight != targetHeight
+        val densityChanged = nextDensity != density
+        OperationLog.i(
+            this,
+            "Headless",
+            "display geometry changed reason=$reason display=$displayId " +
+                    "sizeChanged=$sizeChanged densityChanged=$densityChanged " +
+                    "from=${targetWidth}x$targetHeight/$density to=${nextWidth}x${nextHeight}/$nextDensity"
+        )
+        targetWidth = nextWidth
+        targetHeight = nextHeight
+        density = nextDensity
+        cursorX = (normalizedCursorX * targetWidth).coerceIn(0f, (targetWidth - 1).coerceAtLeast(0).toFloat())
+        cursorY = (normalizedCursorY * targetHeight).coerceIn(0f, (targetHeight - 1).coerceAtLeast(0).toFloat())
+        if (sizeChanged) {
+            cancelDesktopTouchStream()
+            runCatching {
+                synchronizeDesktopWallpaperDimensions(targetWidth, targetHeight, "headless display changed")
+            }.onFailure { OperationLog.w(this, "DesktopWallpaper", "headless wallpaper resize skipped", it) }
+            plasmaShell?.onDisplayResized(targetWidth, targetHeight)
+            updateCursorPosition()
+            OperationLog.i(
+                this,
+                "DisplayGeometry",
+                displayGeometrySnapshot("headless_display_resized", targetWidth, targetHeight)
+            )
+        }
+        if (densityChanged && plasmaShell is moe.n4tsu.dextop.plasma.CompositedWindowShell) {
+            // The compositor captures density when it starts (as it does for
+            // owned displays), so restart it at the new density and adopt its
+            // windows back from the display.
+            Handler(Looper.getMainLooper()).post {
+                if (!active || !headlessSession || stopping || targetDisplayId != displayId ||
+                    plasmaShell !is moe.n4tsu.dextop.plasma.CompositedWindowShell
+                ) return@post
+                stopPlasmaShell(restoreWindows = true)
+                applyWindowManagerSelection("headless display density changed")
+            }
+        }
+    }
+
     private fun synchronizeDesktopWallpaperDimensions(
         width: Int,
         height: Int,
@@ -14032,6 +14136,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private fun stop() {
         if (stopping) return
         stopping = true
+        headlessGeometryGeneration += 1
+        headlessGeometryRefreshPending = false
         if (coverDisplayController.state().backButtonsActive) {
             coverDisplayController.stopBackButtonMode { }
         }

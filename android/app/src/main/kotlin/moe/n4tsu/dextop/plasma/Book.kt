@@ -52,10 +52,12 @@ internal class BookShell(
     maxRateAppDisplays: Boolean = false,
     applicationOverlay: Boolean = false,
     privateAppDisplays: Boolean = false,
+    transparentDesktop: Boolean = false,
 ) : CompositedWindowShell(
     service, displayId, displayWidth, displayHeight, densityDpi, host,
     fullscreenAppDisplays, passiveShellFocus, maxRateAppDisplays,
     applicationOverlay, privateAppDisplays, autoMode = false, book = true,
+    transparentDesktop = transparentDesktop,
 )
 
 internal object BookTheme {

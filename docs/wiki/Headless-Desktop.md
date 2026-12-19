@@ -106,7 +106,14 @@ adb shell am broadcast \
 ```
 
 Dextop never resizes, rotates, or removes a display it did not create. When the
-session stops, that display stays connected.
+session stops, that display stays connected. If the existing display changes
+size or density while the session runs (for example a resizable `scrcpy
+--flex-display` window), the desktop layout follows the new metrics live. The
+shell leaves its background transparent in this mode, so the existing display's
+own home screen stays visible behind Dextop's windows and bars.
+
+On a brand-new headless display Dextop draws its own desktop wallpaper as
+usual.
 
 The same choice is available without ADB: open **Settings → Display** and select
 **Dextop Display**. Pick the phone for a normal session, or any connected

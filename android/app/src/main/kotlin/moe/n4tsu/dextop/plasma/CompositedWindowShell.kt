@@ -79,6 +79,13 @@ internal abstract class CompositedWindowShell(
     private val autoMode: Boolean,
     /** Dextop Book: Material 3 Expressive chrome (see Book.kt) instead of Plasma's. */
     private val book: Boolean = false,
+    /**
+     * Leaves the desktop background transparent so content already on an
+     * existing display (its home screen / wallpaper) stays visible behind the
+     * shell's windows and bars. Used by headless sessions attached to a
+     * display Dextop does not own.
+     */
+    private val transparentDesktop: Boolean = false,
 ) : DesktopShell, V2WindowHost, PanelHost, LauncherHost, AutoUiHost, BookHost, BookChrome {
 
     companion object {
@@ -4640,6 +4647,10 @@ internal abstract class CompositedWindowShell(
         private var systemLoading = false
 
         fun refresh() {
+            if (transparentDesktop) {
+                invalidate()
+                return
+            }
             bitmaps.values.forEach(Bitmap::recycle)
             bitmaps.clear()
             system?.recycle()
@@ -4668,7 +4679,7 @@ internal abstract class CompositedWindowShell(
         }
 
         private fun loadSystemWallpaper() {
-            if (systemLoading) return
+            if (transparentDesktop || systemLoading) return
             systemLoading = true
             systemExecutor.execute {
                 val bitmap = runCatching { readSystemWallpaper() }
@@ -4710,6 +4721,9 @@ internal abstract class CompositedWindowShell(
         }
 
         override fun onDraw(canvas: Canvas) {
+            // An attached existing display already draws its own home and
+            // wallpaper; painting ours here would cover it with an opaque layer.
+            if (transparentDesktop) return
             val screens = outputs.ifEmpty { listOf(Rect(0, 0, width, height)) }
             canvas.drawColor(if (settings.wallpaper == "system") 0xFF101418.toInt() else 0xFF000000.toInt())
             screens.forEach { output ->
