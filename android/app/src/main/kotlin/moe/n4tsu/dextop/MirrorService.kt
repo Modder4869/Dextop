@@ -49,8 +49,9 @@ import android.text.InputType
 import android.transition.ChangeBounds
 import android.transition.AutoTransition
 import android.transition.TransitionManager
-import android.util.Log
 import android.util.Base64
+import android.util.DisplayMetrics
+import android.util.Log
 import android.view.Gravity
 import android.view.DragEvent
 import android.view.Display
@@ -1917,7 +1918,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             }
             if (active && headlessSession && displayId == targetDisplayId && !stopping) {
                 OperationLog.i(
-                    this,
+                    this@MirrorService,
                     "Headless",
                     "target display removed; stopping session display=$displayId"
                 )
