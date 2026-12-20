@@ -105,15 +105,18 @@ adb shell am broadcast \
   --ei displayId 12
 ```
 
-Dextop never resizes, rotates, or removes a display it did not create. When the
-session stops, that display stays connected. If the existing display changes
-size or density while the session runs (for example a resizable `scrcpy
---flex-display` window), the desktop layout follows the new metrics live. The
-shell leaves its background transparent in this mode, so the existing display's
-own home screen stays visible behind Dextop's windows and bars.
+Dextop never automatically resizes, rotates, or removes a display it did not
+create. When the session stops, that display stays connected. If the existing
+display changes size or density while the session runs (for example a resizable
+`scrcpy --flex-display` window), the desktop layout follows the new metrics
+live. Physical and external displays keep their own home screen visible behind
+Dextop's windows and bars, while virtual and overlay displays (such as a
+`scrcpy --flex-display` window) draw Dextop's own wallpaper instead.
 
-On a brand-new headless display Dextop draws its own desktop wallpaper as
-usual.
+The resolution and DPI sliders in Book's quick settings temporarily change the
+display used by the running session. They are allowed only after an explicit
+user change and are restored when the session stops. On a brand-new headless
+display Dextop draws its own desktop wallpaper as usual.
 
 The same choice is available without ADB: open **Settings → Display** and select
 **Dextop Display**. The choices are:
@@ -125,8 +128,8 @@ The same choice is available without ADB: open **Settings → Display** and sele
 - **Phone**: always runs the usual phone session.
 - any other listed display, including public virtual displays created by tools
   such as `scrcpy`, an extended monitor, or a cast display. Choosing one runs
-  the desktop there headlessly with its own home screen still visible behind
-  Dextop's windows.
+  the desktop there headlessly, preserving the home screen of physical displays
+  and drawing Dextop's desktop wallpaper on virtual displays.
 
 The choice is remembered and used by the next start, including **Recover** and
 **Restart**.

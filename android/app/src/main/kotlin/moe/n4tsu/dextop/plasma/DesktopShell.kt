@@ -1,5 +1,12 @@
 package moe.n4tsu.dextop.plasma
 
+/** Current logical metrics of the display a live Dextop session is running on. */
+internal data class SessionDisplayState(
+    val width: Int,
+    val height: Int,
+    val density: Int,
+)
+
 /** A Dextop-owned desktop shell running on the Dextop display (Plasma v1 or v2). */
 internal interface DesktopShell {
     val displayId: Int

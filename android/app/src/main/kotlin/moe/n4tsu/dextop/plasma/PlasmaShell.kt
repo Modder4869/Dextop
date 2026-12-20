@@ -55,6 +55,15 @@ internal class PlasmaShell(
         /** Starts the desktop layer while the display still accepts HOME activities. */
         fun launchDesktopHome(intent: Intent): Boolean
         fun stopSession()
+        /** Metrics of the display this session renders on, or null when no session is active. */
+        fun sessionDisplayState(): SessionDisplayState? = null
+        /** Temporarily resizes/re-scales the active session's display; restores on session exit. */
+        fun applySessionDisplay(
+            width: Int,
+            height: Int,
+            density: Int,
+            done: (SessionDisplayState?) -> Unit,
+        ) = done(null)
         fun switchToSystemWindowManager()
         fun restartShell()
         fun log(message: String)

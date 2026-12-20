@@ -15,6 +15,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -57,6 +60,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.util.Calendar
 import java.util.Date
+import kotlin.math.roundToInt
 
 /** A floating panel's surface: Material 3 container, extra-large corners and elevation. */
 @Composable
@@ -198,6 +202,41 @@ internal fun wifiSymbol(level: Float) = when {
     else -> "wifi"
 }
 
+private const val SESSION_MIN_DISPLAY_EDGE = 480
+private const val SESSION_MAX_DISPLAY_EDGE = 7680
+private const val SESSION_MIN_DENSITY = 80
+private const val SESSION_MAX_DENSITY = 640
+
+/** Maps the resolution slider onto even sizes that keep the session's aspect ratio. */
+private class SessionResolutionScale(width: Int, height: Int) {
+    private val portrait = height > width
+    private val shortRatio = minOf(width, height).toFloat() / maxOf(width, height).coerceAtLeast(1)
+    private val maxLong = SESSION_MAX_DISPLAY_EDGE and -16
+    private val minLong = (((SESSION_MIN_DISPLAY_EDGE / shortRatio).roundToInt() + 15) / 16 * 16)
+        .coerceAtMost(maxLong)
+
+    fun fractionOf(width: Int, height: Int): Float {
+        val longEdge = maxOf(width, height).toFloat()
+        return ((longEdge - minLong) / (maxLong - minLong).coerceAtLeast(1)).coerceIn(0f, 1f)
+    }
+
+    fun dimensionsAt(fraction: Float): Pair<Int, Int> {
+        val raw = minLong + fraction.coerceIn(0f, 1f) * (maxLong - minLong)
+        val longEdge = ((raw / 16f).roundToInt() * 16).coerceIn(minLong, maxLong)
+        val shortEdge = (longEdge * shortRatio).roundToInt()
+            .coerceIn(SESSION_MIN_DISPLAY_EDGE, SESSION_MAX_DISPLAY_EDGE) and -2
+        return if (portrait) shortEdge to longEdge else longEdge to shortEdge
+    }
+}
+
+private fun sessionDensityFraction(dpi: Int): Float =
+    ((dpi - SESSION_MIN_DENSITY).toFloat() / (SESSION_MAX_DENSITY - SESSION_MIN_DENSITY)).coerceIn(0f, 1f)
+
+private fun sessionDensityAt(fraction: Float): Int {
+    val raw = SESSION_MIN_DENSITY + fraction.coerceIn(0f, 1f) * (SESSION_MAX_DENSITY - SESSION_MIN_DENSITY)
+    return ((raw / 5f).roundToInt() * 5).coerceIn(SESSION_MIN_DENSITY, SESSION_MAX_DENSITY)
+}
+
 /**
  * Book's floating panels: the quick settings (with their Internet, Bluetooth and sound pages),
  * notifications, the calendar, the media player and the taskbar menu.
@@ -218,12 +257,14 @@ internal class BookPanels(private val context: Context, private val host: BookHo
     private var powerMenu by mutableStateOf(false)
     private var streams by mutableStateOf<List<PlasmaSystemControls.StreamVolume>>(emptyList())
     private var output by mutableStateOf<String?>(null)
+    private var sessionDisplay by mutableStateOf<SessionDisplayState?>(null)
     private val wifi = WifiState(host)
 
     /** Reads the switches' state; the panel shows the last known one meanwhile. */
     fun loadQuickSettings(startPage: String = "main") {
         page = startPage
         powerMenu = false
+        sessionDisplay = host.sessionDisplayState()
         volume = host.controls.streamVolume(AudioManager.STREAM_MUSIC).level
         host.background {
             val n = runCatching { host.controls.networkStatus() }.getOrNull()
@@ -262,7 +303,11 @@ internal class BookPanels(private val context: Context, private val host: BookHo
         val colors = MaterialTheme.colorScheme
         val settings = host.settings()
         val dark = BookTheme.dark(context, settings)
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        val maxPanelHeight = (LocalConfiguration.current.screenHeightDp - 120).coerceAtLeast(220).dp
+        Column(
+            Modifier.padding(20.dp).heightIn(max = maxPanelHeight).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BookIconButton("widgets", { host.closePanel(); host.openWidgetGallery() }, tint = colors.onSurface)
                 BookIconButton("settings", { host.closePanel(); host.openBookSettings() }, tint = colors.onSurface)
@@ -296,6 +341,81 @@ internal class BookPanels(private val context: Context, private val host: BookHo
                     host.controls.setStreamVolume(AudioManager.STREAM_MUSIC, level)
                 }, onCommit = { host.refreshTray() }, modifier = Modifier.weight(1f))
                 BookIconButton("tune", { openSound() }, size = 48.dp, container = colors.surfaceContainerHighest, tint = colors.onSurface)
+            }
+            val display = sessionDisplay
+            if (display != null) {
+                var previewResolution by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+                var previewDensity by remember { mutableStateOf<Int?>(null) }
+                var applyingDisplay by remember { mutableStateOf(false) }
+                val resolutionScale = remember(display.width, display.height) {
+                    SessionResolutionScale(display.width, display.height)
+                }
+                val shownResolution = previewResolution ?: (display.width to display.height)
+                val shownDensity = previewDensity ?: display.density
+                val resolutionText = "${shownResolution.first} × ${shownResolution.second}"
+                val densityText = trf("uiSessionDpiValue", shownDensity)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.width(96.dp)) {
+                        Text(tr("uiSessionResolution"), style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(resolutionText, style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    BookSlider(
+                        resolutionScale.fractionOf(shownResolution.first, shownResolution.second),
+                        "crop_square",
+                        onChange = { fraction ->
+                            if (!applyingDisplay) previewResolution = resolutionScale.dimensionsAt(fraction)
+                        },
+                        onCommit = { fraction ->
+                            if (!applyingDisplay) {
+                                val target = resolutionScale.dimensionsAt(fraction)
+                                previewResolution = target
+                                applyingDisplay = true
+                                host.applySessionDisplay(target.first, target.second, display.density) { result ->
+                                    sessionDisplay = result ?: host.sessionDisplayState()
+                                    previewResolution = null
+                                    applyingDisplay = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        description = tr("uiSessionResolutionDescription"),
+                        valueText = resolutionText,
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.width(96.dp)) {
+                        Text(tr("uiSessionDpi"), style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(densityText, style = MaterialTheme.typography.labelLarge,
+                            color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    BookSlider(
+                        sessionDensityFraction(shownDensity),
+                        "tune",
+                        onChange = { fraction ->
+                            if (!applyingDisplay) previewDensity = sessionDensityAt(fraction)
+                        },
+                        onCommit = { fraction ->
+                            if (!applyingDisplay) {
+                                val targetDensity = sessionDensityAt(fraction)
+                                previewDensity = targetDensity
+                                applyingDisplay = true
+                                host.applySessionDisplay(display.width, display.height, targetDensity) { result ->
+                                    sessionDisplay = result ?: host.sessionDisplayState()
+                                    previewDensity = null
+                                    applyingDisplay = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        description = tr("uiSessionDpiDescription"),
+                        valueText = densityText,
+                    )
+                }
+                Text(tr("uiSessionDisplayTemporary"), style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp))
             }
             val n = network
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

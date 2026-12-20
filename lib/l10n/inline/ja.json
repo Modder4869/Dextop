@@ -1620,5 +1620,11 @@
   "uiReceivePreReleases": "プレリリースも受け取る",
   "uiReceivePreReleasesDescription": "正式リリースの前のベータ版も、更新として通知します。不具合が含まれることがあります。",
   "uiThisDisplay": "このディスプレイ",
-  "uiRunDextopOnTheDisplayShowingThisScreen": "Start をタップしたディスプレイで Dextop を実行します"
+  "uiRunDextopOnTheDisplayShowingThisScreen": "Start をタップしたディスプレイで Dextop を実行します",
+  "uiSessionResolution": "解像度",
+  "uiSessionDpi": "DPI",
+  "uiSessionDpiValue": "{0} dpi",
+  "uiSessionResolutionDescription": "このセッションの画面解像度",
+  "uiSessionDpiDescription": "このセッションの画面密度（DPI）",
+  "uiSessionDisplayTemporary": "このセッションだけの一時設定です。Dextop の終了時に元に戻ります"
 }

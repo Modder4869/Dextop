@@ -58,6 +58,13 @@ internal interface BookHost {
     fun pinnedApps(): List<PanelTask>
     fun isPinned(packageName: String): Boolean
     fun setPinned(packageName: String, pinned: Boolean)
+    fun sessionDisplayState(): SessionDisplayState? = null
+    fun applySessionDisplay(
+        width: Int,
+        height: Int,
+        density: Int,
+        done: (SessionDisplayState?) -> Unit,
+    ) = done(null)
     fun openNotification(item: DextopNotification)
     fun dismissNotification(item: DextopNotification)
 }

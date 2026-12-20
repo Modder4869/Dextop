@@ -1620,5 +1620,11 @@
   "uiReceivePreReleases": "Receive pre-releases",
   "uiReceivePreReleasesDescription": "Also offer beta versions released before the stable release as updates. They may contain bugs.",
   "uiThisDisplay": "This display",
-  "uiRunDextopOnTheDisplayShowingThisScreen": "Runs Dextop on the display where you tap Start"
+  "uiRunDextopOnTheDisplayShowingThisScreen": "Runs Dextop on the display where you tap Start",
+  "uiSessionResolution": "Resolution",
+  "uiSessionDpi": "DPI",
+  "uiSessionDpiValue": "{0} dpi",
+  "uiSessionResolutionDescription": "Session display resolution",
+  "uiSessionDpiDescription": "Session display density in DPI",
+  "uiSessionDisplayTemporary": "Temporary for this session; restored when Dextop exits"
 }

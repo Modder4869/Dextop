@@ -48,6 +48,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -192,6 +198,8 @@ internal fun BookSlider(
     onChange: (Float) -> Unit,
     modifier: Modifier = Modifier,
     onCommit: (Float) -> Unit = onChange,
+    description: String? = null,
+    valueText: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     var local by remember { mutableFloatStateOf(value) }
@@ -200,8 +208,21 @@ internal fun BookSlider(
     var widthPx by remember { mutableFloatStateOf(1f) }
     val latestChange by androidx.compose.runtime.rememberUpdatedState(onChange)
     val latestCommit by androidx.compose.runtime.rememberUpdatedState(onCommit)
+    val sliderSemantics = Modifier.semantics {
+        if (description != null) contentDescription = description
+        if (valueText != null) stateDescription = valueText
+        progressBarRangeInfo = ProgressBarRangeInfo(shown, 0f..1f)
+        setProgress { target ->
+            val next = target.coerceIn(0f, 1f)
+            local = next
+            latestChange(next)
+            latestCommit(next)
+            true
+        }
+    }
     BoxWithConstraints(
         modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(colors.surfaceContainerHighest)
+            .then(sliderSemantics)
             .onGloballyPositioned { widthPx = it.size.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
                 awaitEachGesture {

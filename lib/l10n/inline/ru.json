@@ -1620,5 +1620,11 @@
   "uiReceivePreReleases": "Получать предварительные версии",
   "uiReceivePreReleasesDescription": "Предлагать как обновления и бета-версии, выходящие до стабильного выпуска. В них могут быть ошибки.",
   "uiThisDisplay": "Этот дисплей",
-  "uiRunDextopOnTheDisplayShowingThisScreen": "Запускает Dextop на дисплее, где нажата кнопка Start"
+  "uiRunDextopOnTheDisplayShowingThisScreen": "Запускает Dextop на дисплее, где нажата кнопка Start",
+  "uiSessionResolution": "Разрешение",
+  "uiSessionDpi": "DPI",
+  "uiSessionDpiValue": "{0} dpi",
+  "uiSessionResolutionDescription": "Разрешение экрана этой сессии",
+  "uiSessionDpiDescription": "Плотность экрана этой сессии (DPI)",
+  "uiSessionDisplayTemporary": "Временно для этой сессии; восстанавливается при выходе из Dextop"
 }

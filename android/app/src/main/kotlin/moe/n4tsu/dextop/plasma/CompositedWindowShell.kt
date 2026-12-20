@@ -4297,6 +4297,15 @@ internal abstract class CompositedWindowShell(
         if (paletteChanged && popupKind == "settings") handler.post { openDesktopSettings() }
     }
 
+    override fun sessionDisplayState(): SessionDisplayState? = host.sessionDisplayState()
+
+    override fun applySessionDisplay(
+        width: Int,
+        height: Int,
+        density: Int,
+        done: (SessionDisplayState?) -> Unit,
+    ) = host.applySessionDisplay(width, height, density, done)
+
     private fun showTooltip(entry: PanelTask, anchor: RectF) {
         if (popup != null) return
         // Live thumbnails straight from each window's TextureView.

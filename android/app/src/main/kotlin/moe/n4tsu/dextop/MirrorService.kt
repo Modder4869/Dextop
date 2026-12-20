@@ -109,6 +109,7 @@ import moe.n4tsu.dextop.GamepadTriggerView
 import moe.n4tsu.dextop.input.LaptopSwipeDecoder
 import moe.n4tsu.dextop.input.SwipeObservingKeyboardLayout
 import moe.n4tsu.dextop.input.LaptopSwipeImeCoordinator
+import moe.n4tsu.dextop.plasma.SessionDisplayState
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
@@ -1362,6 +1363,20 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     /** Follows live size/density changes of the headless display. */
     private var headlessGeometryGeneration = 0
     private var headlessGeometryRefreshPending = false
+    /** Original metrics of an existing display changed temporarily from Quick Settings. */
+    private var existingDisplayLiveMetricsCaptured = false
+    private var existingDisplayLiveSizeOverridden = false
+    private var existingDisplayLiveDensityOverridden = false
+    private var existingDisplayLiveOriginalWidth = 0
+    private var existingDisplayLiveOriginalHeight = 0
+    private var existingDisplayLiveOriginalDensity = 0
+    private var existingDisplayLiveSizeSnapshotValid = false
+    private var existingDisplayLiveDensitySnapshotValid = false
+    private var existingDisplayLiveSizeHadOverride = false
+    private var existingDisplayLiveDensityHadOverride = false
+    private var existingDisplayLiveOverrideWidth = 0
+    private var existingDisplayLiveOverrideHeight = 0
+    private var existingDisplayLiveOverrideDensity = 0
     /** False when [existingDisplayId] points at a display this session must not remove. */
     private var displayOwnedBySession = true
     private val windowDiagnosticExecutor = Executors.newSingleThreadExecutor { task ->
@@ -1375,6 +1390,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     /** WindowManager/Accessibility window enumeration never runs on the input thread. */
     private val imeRegionProbeExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "Dextop-ime-region").apply { isDaemon = true }
+    }
+    private val sessionDisplayExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "Dextop-session-display").apply { isDaemon = true }
     }
     private val imeRegionProbeQueued = AtomicBoolean(false)
     private val imeRegionProbeFollowUp = AtomicBoolean(false)
@@ -2910,6 +2928,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     override fun onDestroy() {
         serviceDestroyed = true
         stopPlasmaShell(restoreWindows = false)
+        restoreExistingDisplayLiveMetrics("service_destroyed")
         runCatching { autoOwnedDisplay?.attachment?.release() }
         autoOwnedDisplay = null
         if (instance === this) instance = null
@@ -2929,6 +2948,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         imeRegionSessionGeneration += 1
         imeRegionProbeFollowUp.set(false)
         imeRegionProbeExecutor.shutdownNow()
+        sessionDisplayExecutor.shutdownNow()
         laptopSwipeGeneration += 1
         laptopSwipeImeCoordinator.close()
         laptopSwipeExecutor.shutdownNow()
@@ -2983,6 +3003,11 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         pauseDisableSelfRunnable = null
         // A touchpad-to-mouse compatibility fallback is scoped to one session;
         // every new session retries the user's selected profile.
+        if (existingDisplayLiveMetricsCaptured || existingDisplayLiveSizeOverridden ||
+            existingDisplayLiveDensityOverridden
+        ) {
+            restoreExistingDisplayLiveMetrics("new_session_start")
+        }
         virtualPointerRuntimeProfile = null
         privilegedPointerFallbackInProgress = false
         privilegedPointerFallbackActive = false
@@ -3239,6 +3264,15 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
             OperationLog.i(this@MirrorService, "PlasmaShell", message)
             Log.i(logTag, message)
         }
+
+        override fun sessionDisplayState(): SessionDisplayState? = currentSessionDisplayState()
+
+        override fun applySessionDisplay(
+            width: Int,
+            height: Int,
+            density: Int,
+            done: (SessionDisplayState?) -> Unit,
+        ) = applySessionDisplayInternal(width, height, density, done)
     }
 
     /**
@@ -3289,7 +3323,8 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
                     maxRateAppDisplays = desktopEnvironment.maxRateApplicationDisplays,
                     applicationOverlay = desktopEnvironment.plasmaApplicationOverlay && phoneOwnedDisplay == null,
                     privateAppDisplays = desktopEnvironment.privateApplicationDisplays,
-                    transparentDesktop = headlessSession && existingDisplayId >= 0,
+                    transparentDesktop = headlessSession && existingDisplayId >= 0 &&
+                        existingDisplayKeepsOwnHome(existingDisplayId),
                 )
             }).also {
                     plasmaShell = it
@@ -13703,6 +13738,401 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         }
     }
 
+    private fun currentSessionDisplayState(): SessionDisplayState? {
+        if (serviceDestroyed || !active || stopping || targetDisplayId < 0) return null
+        if (targetWidth <= 0 || targetHeight <= 0 || density <= 0) return null
+        return SessionDisplayState(targetWidth, targetHeight, density)
+    }
+
+    /**
+     * Existing virtual and overlay displays (for example `scrcpy --flex-display`
+     * windows) have no usable home screen or wallpaper of their own. They let
+     * the desktop draw its normal wallpaper instead of staying black; physical
+     * and external displays keep their current home visible.
+     */
+    private fun existingDisplayKeepsOwnHome(displayId: Int): Boolean {
+        if (displayId < 0) return false
+        val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return false
+        return when (display.type) {
+            Display.TYPE_VIRTUAL, Display.TYPE_OVERLAY -> false
+            else -> true
+        }
+    }
+
+    private data class ExistingDisplayOverrideSnapshot(
+        val sizeSnapshotValid: Boolean,
+        val densitySnapshotValid: Boolean,
+        val sizeOverride: Pair<Int, Int>?,
+        val densityOverride: Int?,
+    )
+
+    private fun queryExistingDisplayOverrideSnapshot(displayId: Int): ExistingDisplayOverrideSnapshot {
+        val sizeResult = privilegedAccess.execute("wm", "size", "-d", displayId.toString())
+        val densityResult = privilegedAccess.execute("wm", "density", "-d", displayId.toString())
+        val sizeSnapshotValid = sizeResult.succeeded && sizeResult.output.isNotBlank()
+        val densitySnapshotValid = densityResult.succeeded && densityResult.output.isNotBlank()
+        val sizeOverride = Regex("Override size:\\s*(\\d+)\\s*x\\s*(\\d+)")
+            .find(sizeResult.output)?.let { match ->
+                val width = match.groupValues[1].toIntOrNull()
+                val height = match.groupValues[2].toIntOrNull()
+                if (width != null && height != null && width > 0 && height > 0) width to height else null
+            }
+        val densityOverride = Regex("Override density:\\s*(\\d+)")
+            .find(densityResult.output)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 }
+        return ExistingDisplayOverrideSnapshot(
+            sizeSnapshotValid,
+            densitySnapshotValid,
+            sizeOverride,
+            densityOverride,
+        )
+    }
+
+    private fun recordExistingDisplayOriginals(snapshot: ExistingDisplayOverrideSnapshot) {
+        existingDisplayLiveMetricsCaptured = true
+        existingDisplayLiveOriginalWidth = targetWidth
+        existingDisplayLiveOriginalHeight = targetHeight
+        existingDisplayLiveOriginalDensity = density
+        existingDisplayLiveSizeSnapshotValid = snapshot.sizeSnapshotValid
+        existingDisplayLiveDensitySnapshotValid = snapshot.densitySnapshotValid
+        existingDisplayLiveSizeHadOverride = snapshot.sizeOverride != null
+        existingDisplayLiveDensityHadOverride = snapshot.densityOverride != null
+        existingDisplayLiveOverrideWidth = snapshot.sizeOverride?.first ?: 0
+        existingDisplayLiveOverrideHeight = snapshot.sizeOverride?.second ?: 0
+        existingDisplayLiveOverrideDensity = snapshot.densityOverride ?: 0
+    }
+
+    private fun resetExistingDisplayLiveState() {
+        existingDisplayLiveMetricsCaptured = false
+        existingDisplayLiveSizeOverridden = false
+        existingDisplayLiveDensityOverridden = false
+        existingDisplayLiveOriginalWidth = 0
+        existingDisplayLiveOriginalHeight = 0
+        existingDisplayLiveOriginalDensity = 0
+        existingDisplayLiveSizeSnapshotValid = false
+        existingDisplayLiveDensitySnapshotValid = false
+        existingDisplayLiveSizeHadOverride = false
+        existingDisplayLiveDensityHadOverride = false
+        existingDisplayLiveOverrideWidth = 0
+        existingDisplayLiveOverrideHeight = 0
+        existingDisplayLiveOverrideDensity = 0
+    }
+
+    private fun setDisplayForcedSize(displayId: Int, width: Int, height: Int) {
+        val service = systemService("window", "android.view.IWindowManager")
+        val type = Class.forName("android.view.IWindowManager")
+        type.getMethod(
+            "setForcedDisplaySize",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        ).invoke(service, displayId, width, height)
+    }
+
+    private fun clearDisplayForcedSize(displayId: Int) {
+        val service = systemService("window", "android.view.IWindowManager")
+        val type = Class.forName("android.view.IWindowManager")
+        type.getMethod("clearForcedDisplaySize", Int::class.javaPrimitiveType)
+            .invoke(service, displayId)
+    }
+
+    private fun setDisplayForcedDensity(displayId: Int, densityDpi: Int) {
+        val service = systemService("window", "android.view.IWindowManager")
+        val type = Class.forName("android.view.IWindowManager")
+        val userId = android.os.UserHandle::class.java
+            .getMethod("myUserId").invoke(null) as Int
+        type.getMethod(
+            "setForcedDisplayDensityForUser",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        ).invoke(service, displayId, densityDpi, userId)
+    }
+
+    private fun clearDisplayForcedDensity(displayId: Int) {
+        val service = systemService("window", "android.view.IWindowManager")
+        val type = Class.forName("android.view.IWindowManager")
+        val userId = android.os.UserHandle::class.java
+            .getMethod("myUserId").invoke(null) as Int
+        type.getMethod(
+            "clearForcedDisplayDensityForUser",
+            Int::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType,
+        ).invoke(service, displayId, userId)
+    }
+
+    private fun restoreExistingDisplayForcedSize(displayId: Int) {
+        if (!existingDisplayLiveSizeSnapshotValid) {
+            if (existingDisplayLiveOriginalWidth > 0 && existingDisplayLiveOriginalHeight > 0) {
+                setDisplayForcedSize(
+                    displayId,
+                    existingDisplayLiveOriginalWidth,
+                    existingDisplayLiveOriginalHeight,
+                )
+            }
+            return
+        }
+        if (existingDisplayLiveSizeHadOverride &&
+            existingDisplayLiveOverrideWidth > 0 && existingDisplayLiveOverrideHeight > 0
+        ) {
+            setDisplayForcedSize(
+                displayId,
+                existingDisplayLiveOverrideWidth,
+                existingDisplayLiveOverrideHeight,
+            )
+        } else {
+            clearDisplayForcedSize(displayId)
+        }
+    }
+
+    private fun restoreExistingDisplayForcedDensity(displayId: Int) {
+        if (!existingDisplayLiveDensitySnapshotValid) {
+            if (existingDisplayLiveOriginalDensity > 0) {
+                setDisplayForcedDensity(displayId, existingDisplayLiveOriginalDensity)
+            }
+            return
+        }
+        if (existingDisplayLiveDensityHadOverride && existingDisplayLiveOverrideDensity > 0) {
+            setDisplayForcedDensity(displayId, existingDisplayLiveOverrideDensity)
+        } else {
+            clearDisplayForcedDensity(displayId)
+        }
+    }
+
+    /** Undoes any temporary Quick Settings metrics override on an existing display. */
+    private fun restoreExistingDisplayLiveMetrics(reason: String) {
+        val displayId = existingDisplayId
+        val sizeOverridden = existingDisplayLiveSizeOverridden
+        val densityOverridden = existingDisplayLiveDensityOverridden
+        val touched = existingDisplayLiveMetricsCaptured || sizeOverridden || densityOverridden
+        if (displayId >= 0 && touched) {
+            if (sizeOverridden) {
+                runCatching { restoreExistingDisplayForcedSize(displayId) }
+                    .onSuccess {
+                        OperationLog.i(
+                            this,
+                            "DisplayBackend",
+                            "existing display size restored reason=$reason display=$displayId",
+                        )
+                    }
+                    .onFailure {
+                        OperationLog.w(
+                            this,
+                            "DisplayBackend",
+                            "existing display size restore failed reason=$reason display=$displayId",
+                            it,
+                        )
+                    }
+            }
+            if (densityOverridden) {
+                runCatching { restoreExistingDisplayForcedDensity(displayId) }
+                    .onSuccess {
+                        OperationLog.i(
+                            this,
+                            "DisplayBackend",
+                            "existing display density restored reason=$reason display=$displayId",
+                        )
+                    }
+                    .onFailure {
+                        OperationLog.w(
+                            this,
+                            "DisplayBackend",
+                            "existing display density restore failed reason=$reason display=$displayId",
+                            it,
+                        )
+                    }
+            }
+        }
+        resetExistingDisplayLiveState()
+    }
+
+    /**
+     * Temporarily resizes an existing display the user explicitly changed with
+     * the Book Quick Settings sliders. Never called automatically.
+     */
+    private fun applyExistingDisplayLiveMetrics(
+        displayId: Int,
+        width: Int,
+        height: Int,
+        densityDpi: Int,
+    ): SessionDisplayState? {
+        if (serviceDestroyed || !active || stopping ||
+            targetDisplayId != displayId || existingDisplayId != displayId
+        ) return null
+        if (!existingDisplayLiveMetricsCaptured) return null
+        val sizeChanged = width != targetWidth || height != targetHeight
+        val densityChanged = densityDpi != density
+        if (!sizeChanged && !densityChanged) {
+            return SessionDisplayState(targetWidth, targetHeight, density)
+        }
+        val oldWidth = targetWidth.coerceAtLeast(1)
+        val oldHeight = targetHeight.coerceAtLeast(1)
+        val normalizedCursorX = cursorX / oldWidth
+        val normalizedCursorY = cursorY / oldHeight
+        var sizeApplied = false
+        var densityApplied = false
+        try {
+            if (sizeChanged) {
+                setDisplayForcedSize(displayId, width, height)
+                sizeApplied = true
+            }
+            if (densityChanged) {
+                setDisplayForcedDensity(displayId, densityDpi)
+                densityApplied = true
+            }
+        } catch (error: Throwable) {
+            if (sizeApplied) {
+                runCatching { restoreExistingDisplayForcedSize(displayId) }
+                    .onFailure {
+                        OperationLog.w(this, "DisplayBackend", "existing display size rollback failed display=$displayId", it)
+                    }
+            }
+            if (densityApplied) {
+                runCatching { restoreExistingDisplayForcedDensity(displayId) }
+                    .onFailure {
+                        OperationLog.w(this, "DisplayBackend", "existing display density rollback failed display=$displayId", it)
+                    }
+            }
+            OperationLog.e(
+                this,
+                "DisplayBackend",
+                "existing display live metrics failed display=$displayId ${width}x$height/$densityDpi",
+                error,
+            )
+            return null
+        }
+        if (sizeApplied) existingDisplayLiveSizeOverridden = true
+        if (densityApplied) existingDisplayLiveDensityOverridden = true
+        targetWidth = width
+        targetHeight = height
+        density = densityDpi
+        if (sizeChanged) {
+            cancelDesktopTouchStream()
+            cursorX = (normalizedCursorX * targetWidth).coerceIn(0f, (targetWidth - 1).coerceAtLeast(0).toFloat())
+            cursorY = (normalizedCursorY * targetHeight).coerceIn(0f, (targetHeight - 1).coerceAtLeast(0).toFloat())
+            runCatching {
+                synchronizeDesktopWallpaperDimensions(targetWidth, targetHeight, "session display slider")
+            }.onFailure {
+                OperationLog.w(this, "DesktopWallpaper", "session display wallpaper resize skipped", it)
+            }
+            plasmaShell?.onDisplayResized(targetWidth, targetHeight)
+            updateCursorPosition()
+            OperationLog.i(
+                this,
+                "DisplayGeometry",
+                displayGeometrySnapshot("session_display_resized"),
+            )
+        }
+        OperationLog.i(
+            this,
+            "DisplayBackend",
+            "existing display live metrics applied display=$displayId ${width}x$height/$densityDpi " +
+                "sizeChanged=$sizeChanged densityChanged=$densityChanged",
+        )
+        if (densityChanged && plasmaShell is moe.n4tsu.dextop.plasma.CompositedWindowShell) {
+            Handler(Looper.getMainLooper()).post {
+                if (serviceDestroyed || !active || stopping || targetDisplayId != displayId ||
+                    plasmaShell !is moe.n4tsu.dextop.plasma.CompositedWindowShell
+                ) return@post
+                stopPlasmaShell(restoreWindows = true)
+                applyWindowManagerSelection("session display density changed")
+            }
+        }
+        return SessionDisplayState(targetWidth, targetHeight, density)
+    }
+
+    private fun applyOwnedDisplayLiveMetrics(
+        width: Int,
+        height: Int,
+        densityDpi: Int,
+    ): SessionDisplayState? {
+        if (serviceDestroyed || !active || stopping || targetDisplayId < 0 || existingDisplayId >= 0) return null
+        resizeActiveDisplay(
+            Config(width, height, densityDpi, secureDisplay, showSystemDecorations),
+            "session display slider",
+        )
+        if (serviceDestroyed || !active || stopping) return null
+        return SessionDisplayState(targetWidth, targetHeight, density)
+    }
+
+    private fun applySessionDisplayInternal(
+        width: Int,
+        height: Int,
+        densityDpi: Int,
+        done: (SessionDisplayState?) -> Unit,
+    ) {
+        val main = Handler(Looper.getMainLooper())
+        if (width <= 0 || height <= 0 || densityDpi <= 0) {
+            main.post { done(null) }
+            return
+        }
+        val safeWidth = width.coerceIn(480, 7680)
+        val safeHeight = height.coerceIn(480, 7680)
+        val safeDensity = densityDpi.coerceIn(80, 640)
+        main.post {
+            if (serviceDestroyed || !active || stopping || targetDisplayId < 0) {
+                done(null)
+                return@post
+            }
+            val id = targetDisplayId
+            val existingId = existingDisplayId
+            if (existingId < 0) {
+                val result = runCatching {
+                    applyOwnedDisplayLiveMetrics(safeWidth, safeHeight, safeDensity)
+                }.onFailure {
+                    OperationLog.e(this, "DisplayBackend", "owned session display apply failed display=$id", it)
+                }.getOrNull()
+                done(result)
+                return@post
+            }
+            if (existingId != id) {
+                done(null)
+                return@post
+            }
+            if (existingDisplayLiveMetricsCaptured) {
+                val result = runCatching {
+                    applyExistingDisplayLiveMetrics(existingId, safeWidth, safeHeight, safeDensity)
+                }.onFailure {
+                    OperationLog.e(
+                        this,
+                        "DisplayBackend",
+                        "existing session display apply failed display=$existingId",
+                        it,
+                    )
+                }.getOrNull()
+                done(result)
+                return@post
+            }
+            if (sessionDisplayExecutor.isShutdown) {
+                done(null)
+                return@post
+            }
+            sessionDisplayExecutor.execute {
+                val snapshot = runCatching { queryExistingDisplayOverrideSnapshot(existingId) }.getOrNull()
+                    ?: ExistingDisplayOverrideSnapshot(false, false, null, null)
+                main.post {
+                    if (serviceDestroyed || !active || stopping ||
+                        targetDisplayId != existingId || existingDisplayId != existingId
+                    ) {
+                        done(null)
+                        return@post
+                    }
+                    if (!existingDisplayLiveMetricsCaptured) recordExistingDisplayOriginals(snapshot)
+                    val result = runCatching {
+                        applyExistingDisplayLiveMetrics(existingId, safeWidth, safeHeight, safeDensity)
+                    }.onFailure {
+                        OperationLog.e(
+                            this,
+                            "DisplayBackend",
+                            "existing session display apply failed display=$existingId",
+                            it,
+                        )
+                    }.getOrNull()
+                    done(result)
+                }
+            }
+        }
+    }
+
     private fun synchronizeDesktopWallpaperDimensions(
         width: Int,
         height: Int,
@@ -14239,6 +14669,7 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
 
     private fun finishStop(wasActive: Boolean, generation: Long) {
         if (generation != stopCleanupGeneration) return
+        restoreExistingDisplayLiveMetrics("session_stop")
         // Keep navigation and rotation locked until the host/display teardown
         // is complete.  Restoring them earlier is the race observed on One UI.
         if (!autoOnlySession && !headlessSession) {
