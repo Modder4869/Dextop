@@ -199,9 +199,18 @@ class DisplayTopologyController(private val context: Context) {
             "primaryDisplayId" to android.view.Display.DEFAULT_DISPLAY)
     }
 
-    /** Displays for the resolution picker.  Unlike topology this remains
-     * available before a Dextop session has created its overlay. */
-    fun availableDisplays(): Map<String, Any> = runCatching {
+    /** Displays for the topology and resolution screens. Unlike topology
+     * this remains available before a Dextop session has created its overlay. */
+    fun availableDisplays(): Map<String, Any> = displayList(includeAllDisplays = false)
+
+    /**
+     * Displays for the Dextop Display picker, including public virtual
+     * displays created by tools such as scrcpy so the desktop can attach to
+     * them without an ADB broadcast.
+     */
+    fun desktopDisplays(): Map<String, Any> = displayList(includeAllDisplays = true)
+
+    private fun displayList(includeAllDisplays: Boolean): Map<String, Any> = runCatching {
         val manager = context.getSystemService(DisplayManager::class.java)
         val topology = runCatching { readTopology() }.getOrNull()
         val bounds = linkedMapOf<Int, RectF>()
@@ -212,7 +221,12 @@ class DisplayTopologyController(private val context: Context) {
             MirrorService.topologyOverlayDisplayId().takeIf { it >= 0 }?.let(::add)
             addAll(AndroidAutoMirrorActivity.autoOverlayDisplayIds())
         }
-        val ids = (topologyIds + externalIds + overlayIds)
+        val virtualIds = if (includeAllDisplays) {
+            manager.displays.map { it.displayId }
+        } else {
+            emptyList()
+        }
+        val ids = (topologyIds + externalIds + overlayIds + virtualIds)
             .filter { it != android.view.Display.DEFAULT_DISPLAY }
             .distinct()
         val displays = ids.mapNotNull { id ->

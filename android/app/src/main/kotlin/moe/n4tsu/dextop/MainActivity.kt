@@ -494,6 +494,10 @@ open class MainActivity : FlutterActivity() {
                     val state = DisplayTopologyController(this).availableDisplays()
                     runOnUiThread { result.success(state) }
                 }.start()
+                "desktopDisplays" -> Thread {
+                    val state = DisplayTopologyController(this).desktopDisplays()
+                    runOnUiThread { result.success(state) }
+                }.start()
                 "displayEnvironmentSettings" -> Thread {
                     val state = DisplayEnvironmentSettings(this).read()
                     runOnUiThread { result.success(state) }
@@ -1110,9 +1114,16 @@ open class MainActivity : FlutterActivity() {
         val height = (arguments?.get("height") as? Number)?.toInt() ?: 1080
         val density = (arguments?.get("density") as? Number)?.toInt() ?: 240
         val secure = arguments?.get("secure") == true
-        // -1 creates a fresh virtual display; a non-negative id attaches the
-        // desktop to an existing display (headless, nothing drawn on the phone).
-        val displayId = (arguments?.get("displayId") as? Number)?.toInt() ?: -1
+        // -2 follows the display showing this app; -1 creates a fresh virtual
+        // display on the phone; a non-negative id attaches the desktop to that
+        // existing display (headless, nothing drawn on the phone).
+        val requestedDisplayId = (arguments?.get("displayId") as? Number)?.toInt() ?: -1
+        val currentDisplayId = display?.displayId ?: android.view.Display.DEFAULT_DISPLAY
+        val displayId = if (requestedDisplayId == -2) {
+            currentDisplayId.takeIf { it != android.view.Display.DEFAULT_DISPLAY } ?: -1
+        } else {
+            requestedDisplayId
+        }
         val headless = arguments?.get("headless") == true || displayId >= 0
         val desktopEnvironment = DesktopEnvironmentRegistry.current()
         val decorations = (arguments?.get("decorations") as? Boolean)

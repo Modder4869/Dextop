@@ -270,6 +270,8 @@ class NativeBridge {
   Future<Map<String, dynamic>> displayModeDisplays() async =>
       await channel.invokeMapMethod<String, dynamic>('displayModeDisplays') ??
       {};
+  Future<Map<String, dynamic>> desktopDisplays() async =>
+      await channel.invokeMapMethod<String, dynamic>('desktopDisplays') ?? {};
   Future<Map<String, dynamic>> setDisplayTopology(
     Map<String, Map<String, double>> positions,
   ) async =>
@@ -407,9 +409,10 @@ class NativeBridge {
     required bool decorations,
     int workspaceMagnificationPercent = 100,
     bool magnifyWindowsWithDisplay = false,
-    // -1 creates a new virtual display. A non-negative id runs the desktop on
-    // an existing display with no phone overlay (headless).
-    int desktopDisplayId = -1,
+    // -2 follows the display showing this app; -1 creates a new virtual
+    // display on the phone. A non-negative id runs the desktop on an existing
+    // display with no phone overlay (headless).
+    int desktopDisplayId = -2,
     bool headless = false,
   }) async {
     var effectiveProfile = profile;

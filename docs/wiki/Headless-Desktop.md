@@ -116,9 +116,20 @@ On a brand-new headless display Dextop draws its own desktop wallpaper as
 usual.
 
 The same choice is available without ADB: open **Settings → Display** and select
-**Dextop Display**. Pick the phone for a normal session, or any connected
-display to run the desktop there headlessly. The choice is remembered and used
-by the next start, including **Recover** and **Restart**.
+**Dextop Display**. The choices are:
+
+- **This display** (the default): runs the desktop on the display showing
+  Dextop when you tap Start, so opening Dextop on a `scrcpy --flex-display`
+  window and starting it keeps the desktop there. On the phone it behaves like
+  a normal phone session.
+- **Phone**: always runs the usual phone session.
+- any other listed display, including public virtual displays created by tools
+  such as `scrcpy`, an extended monitor, or a cast display. Choosing one runs
+  the desktop there headlessly with its own home screen still visible behind
+  Dextop's windows.
+
+The choice is remembered and used by the next start, including **Recover** and
+**Restart**.
 
 ## Stop the session
 

@@ -1618,5 +1618,7 @@
   "uiProcessesAndPerformance": "Процессы и производительность",
   "uiClipboardAndShortcuts": "Буфер обмена и ярлыки",
   "uiReceivePreReleases": "Получать предварительные версии",
-  "uiReceivePreReleasesDescription": "Предлагать как обновления и бета-версии, выходящие до стабильного выпуска. В них могут быть ошибки."
+  "uiReceivePreReleasesDescription": "Предлагать как обновления и бета-версии, выходящие до стабильного выпуска. В них могут быть ошибки.",
+  "uiThisDisplay": "Этот дисплей",
+  "uiRunDextopOnTheDisplayShowingThisScreen": "Запускает Dextop на дисплее, где нажата кнопка Start"
 }

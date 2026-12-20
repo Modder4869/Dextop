@@ -336,9 +336,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   var orientationMode = _HomeOrientationMode.landscape;
   var secure = false;
   String mirrorBackend = 'virtual_display';
-  /// -1 creates a new virtual display; a display id runs the desktop there
-  /// headlessly (nothing drawn on the phone).
-  int desktopDisplayId = -1;
+  /// -2 follows the display showing this app; -1 creates a new virtual
+  /// display on the phone; a display id runs the desktop there headlessly.
+  int desktopDisplayId = -2;
   String castMode = 'simple';
   String windowManager = 'dextop_book';
   bool experimentalWindowManagerEnabled = false;
@@ -444,7 +444,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         };
         mirrorBackend =
             preferences.getString('mirror_backend') ?? 'virtual_display';
-        desktopDisplayId = preferences.getInt('desktop_display_id') ?? -1;
+        desktopDisplayId = preferences.getInt('desktop_display_id') ?? -2;
         castMode = preferences.getString('cast_mode') ?? 'simple';
         experimentalWindowManagerEnabled =
             preferences.getBool('experimental_dextop_window_manager') ?? false;

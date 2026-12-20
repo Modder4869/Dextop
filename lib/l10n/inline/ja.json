@@ -1618,5 +1618,7 @@
   "uiProcessesAndPerformance": "プロセスとパフォーマンス",
   "uiClipboardAndShortcuts": "クリップボードとショートカット",
   "uiReceivePreReleases": "プレリリースも受け取る",
-  "uiReceivePreReleasesDescription": "正式リリースの前のベータ版も、更新として通知します。不具合が含まれることがあります。"
+  "uiReceivePreReleasesDescription": "正式リリースの前のベータ版も、更新として通知します。不具合が含まれることがあります。",
+  "uiThisDisplay": "このディスプレイ",
+  "uiRunDextopOnTheDisplayShowingThisScreen": "Start をタップしたディスプレイで Dextop を実行します"
 }

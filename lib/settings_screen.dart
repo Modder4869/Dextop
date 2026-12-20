@@ -586,7 +586,9 @@ extension _SettingsContent on _HomeScreenState {
             enabled: !active,
             leading: const Icon(M3EIcons.monitor_rounded),
             headline: localText(context, 'uiDextopDisplay'),
-            supportingText: desktopDisplayId < 0
+            supportingText: desktopDisplayId == -2
+                ? localText(context, 'uiThisDisplay')
+                : desktopDisplayId < 0
                 ? localText(context, 'uiThePhoneWorksAsUsual')
                 : inlineFormat(localText(context, 'uiDisplay0'), [desktopDisplayId]),
             trailing: const Icon(M3EIcons.chevron_right_rounded),
@@ -780,16 +782,17 @@ extension _SettingsContent on _HomeScreenState {
         _ => l.mirrorBackendAuto,
       };
 
-  /// Lets the user run the desktop on an already-connected display instead of
-  /// the phone. A selected display makes the session headless: nothing is drawn
-  /// on the phone, and the desktop appears on that display.
+  /// Lets the user run the desktop on the same display as Dextop, the phone,
+  /// or another display (including a public virtual display such as scrcpy).
+  /// Any non-phone choice makes the session headless: nothing is drawn on the
+  /// phone, and the desktop appears on the chosen display.
   Future<void> _selectDesktopDisplay(
     BuildContext routeContext,
     StateSetter updateRoute,
   ) async {
     Map<String, dynamic> state = const {};
     try {
-      state = await bridge.displayModeDisplays();
+      state = await bridge.desktopDisplays();
     } catch (_) {}
     if (!routeContext.mounted) return;
     final displays = (state['displays'] as List? ?? const [])
@@ -802,6 +805,17 @@ extension _SettingsContent on _HomeScreenState {
         builder: (dialogContext) {
           final colors = Theme.of(dialogContext).colorScheme;
           final choices = <Widget>[
+            DextopChoice<int>(
+              value: -2,
+              groupValue: desktopDisplayId,
+              allowReselect: true,
+              title: localText(dialogContext, 'uiThisDisplay'),
+              subtitle: localText(
+                dialogContext,
+                'uiRunDextopOnTheDisplayShowingThisScreen',
+              ),
+              onChanged: (choice) => Navigator.pop(dialogContext, choice),
+            ),
             DextopChoice<int>(
               value: -1,
               groupValue: desktopDisplayId,
