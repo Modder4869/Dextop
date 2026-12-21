@@ -213,6 +213,9 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
         private const val FOLD8_SPECIAL_DEVICE_PREFIX = "H8Q"
         private const val FOLD8_ULTRA_DEVICE_PREFIX = "Q8Q"
         private const val STATUS_BAR_INTERFACE = "com.android.internal.statusbar.IStatusBarService"
+        /** Hidden Display.getType() values from AOSP; absent from the public SDK. */
+        private const val DISPLAY_TYPE_OVERLAY = 4
+        private const val DISPLAY_TYPE_VIRTUAL = 5
         private const val PHONE_NAVIGATION_DISABLE_FLAGS =
             0x00200000 or 0x00400000 or 0x01000000
         private var instance: MirrorService? = null
@@ -13753,10 +13756,12 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private fun existingDisplayKeepsOwnHome(displayId: Int): Boolean {
         if (displayId < 0) return false
         val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return false
-        return when (display.type) {
-            Display.TYPE_VIRTUAL, Display.TYPE_OVERLAY -> false
-            else -> true
-        }
+        // Display.getType() and its TYPE_VIRTUAL/TYPE_OVERLAY constants are hidden APIs,
+        // so read the runtime value through the hidden-API bypass used by MirrorService.
+        val type = runCatching {
+            Display::class.java.getMethod("getType").invoke(display) as? Int
+        }.getOrNull()
+        return type != DISPLAY_TYPE_VIRTUAL && type != DISPLAY_TYPE_OVERLAY
     }
 
     private data class ExistingDisplayOverrideSnapshot(
