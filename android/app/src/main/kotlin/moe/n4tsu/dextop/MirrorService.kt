@@ -13756,12 +13756,35 @@ class MirrorService : AccessibilityService(), SurfaceHolder.Callback {
     private fun existingDisplayKeepsOwnHome(displayId: Int): Boolean {
         if (displayId < 0) return false
         val display = getSystemService(DisplayManager::class.java).getDisplay(displayId) ?: return false
-        // Display.getType() and its TYPE_VIRTUAL/TYPE_OVERLAY constants are hidden APIs,
-        // so read the runtime value through the hidden-API bypass used by MirrorService.
+        // Display.getType(), getAddress() and getUniqueId() are hidden APIs, so read
+        // them through the hidden-API bypass used by MirrorService. Several signals are
+        // checked because a vendor build may misreport the type of a virtual display.
         val type = runCatching {
             Display::class.java.getMethod("getType").invoke(display) as? Int
         }.getOrNull()
-        return type != DISPLAY_TYPE_VIRTUAL && type != DISPLAY_TYPE_OVERLAY
+        val addressName = runCatching {
+            Display::class.java.getMethod("getAddress").invoke(display)?.javaClass?.name
+        }.getOrNull().orEmpty()
+        val uniqueId = runCatching {
+            Display::class.java.getMethod("getUniqueId").invoke(display) as? String
+        }.getOrNull().orEmpty()
+        val virtualSignal = type == DISPLAY_TYPE_VIRTUAL || type == DISPLAY_TYPE_OVERLAY ||
+            addressName.endsWith("DisplayAddress\$Virtual") ||
+            addressName.endsWith("DisplayAddress\$Overlay") ||
+            uniqueId.startsWith("virtual:")
+        // If no signal proves this is a physical display, draw Dextop's own desktop
+        // instead of leaving whatever happened to be on the display visible behind it.
+        val keepsHome = !virtualSignal &&
+            (addressName.endsWith("DisplayAddress\$Physical") ||
+                (type != null && type != 0))
+        OperationLog.i(
+            this,
+            "Headless",
+            "existing display background display=$displayId type=$type " +
+                "address=${addressName.ifEmpty { "unknown" }} " +
+                "uniqueId=${uniqueId.ifEmpty { "unknown" }} keepsHome=$keepsHome",
+        )
+        return keepsHome
     }
 
     private data class ExistingDisplayOverrideSnapshot(
